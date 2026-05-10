@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SL Avgångar - Galoppfältet</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: #0a1628;
+            color: #ffffff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 5px;
+            font-size: 1.6em;
+        }
+
+        .station-name {
+            text-align: center;
+            color: #4fc3f7;
+            font-size: 1.1em;
+            margin-bottom: 20px;
+        }
+
+        .klocka {
+            text-align: center;
+            color: #aaa;
+            margin-bottom: 20px;
+            font-size: 0.95me;
+        }
+
+        #status {
+            text-align: center;
+            color: #ffa726;
+            margin-bottom: 15px;
+        }
+
+        table {
+            width: 100%;
+            max-width: 700px;
+            margin: 0 auto;
+            border-collapse: collapse;
+        }
+
+        thead th {
+            background: #1a2a4a;
+            padding: 10px 12px;
+            text-align: left;
+            font-weight: 600;
+            border-bottom: 2px solid #4fc3f7;
+        }
+
+        tbody td {
+            padding: 10px 12px;
+            border-bottom: 1px solid #1a2a4a;
+        }
+
+        tbody tr:hover {
+            background: #1a2a4a;
+        }
+
+        .linje {
+            display: inline-block;
+            background: #4fc3f7;
+            color: #0a1628;
+            font-weight: bold;
+            padding: 2px 8px;
+            border-radius: 4px;
+            min-width: 35px;
+            text-align: center;
+        }
+
+        .forsening {
+            color: #ff5252;
+        }
+
+        .i-tid {
+            color: #66bb6a;
+        }
+
+        footer {
+            text-align: center;
+            margin-top: 30px;
+            color: #555;
+            font-size: 0.85em;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🚆 Nästa avgång</h1>
+    <p class="station-name">Galoppfältet</p>
+    <p class="klocka" id="klocka"></p>
+    <p id="status">Hämtar avgångar...</p>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Linje</th>
+                <th>Destination</th>
+                <th>Avgår</th>
+            </tr>
+        </thead>
+        <tbody id="avgangar">
+        </tbody>
+    </table>
+
+    <footer>
+        Data från SL Transport API via Trafiklab.se
+    </footer>
+
+    <script>
+        // ============================================================
+        // KONFIGURATION
+        // ============================================================
+        // Galoppfältets site-id i SL Transport API.
+        // SLs API: https://www.trafiklab.se/api/our-apis/sl/transport/
+        // Du kan hitta andra stationers id via:
+        // https://transport.integration.sl.se/v1/sites
+        // Skapa en variabel SITE_ID för det stations-id du vill visa
+
+        // Bas-URL för SL Transport API 
+        // Skapa en variabel API_URL som anropar sites/${ID}/departuresbygger på SITE_ID, t.ex.:
+
+
+        // Skapa en variabel UPPDATERING_INTERVALL för hur ofta avgångarna ska uppdateras
+        // typ var 30:e sekund, men variabeln behöver visa millisekunder
+
+
+
+
+        // ============================================================
+        // HJÄLPFUNKTIONER
+        // ============================================================
+
+        /**
+         * Formaterar en tidssträng "2025-04-07T14:30:00" till "14:30"
+         */
+        function formateraTid(tidsstrang) {
+            if (!tidsstrang) return '-';
+            const datum = new Date(tidsstrang);
+            const timmar = String(datum.getHours()).padStart(2, '0');
+            const minuter = String(datum.getMinutes()).padStart(2, '0');
+            return `${timmar}:${minuter}`;
+        }
+
+        /**
+         * Räknar ut hur många minuter det är kvar till en avgång.
+         * Returnerar t.ex. "3 min" eller "Nu"
+         */
+        function minuterKvar(tidsstrang) {
+            if (!tidsstrang) return '–';
+            const nu = new Date();
+            const avgang = new Date(tidsstrang);
+            const diffMs = avgang - nu;
+            const diffMin = Math.round(diffMs / 60000);
+
+            if (diffMin <= 0) return 'Nu';
+            if (diffMin === 1) return '1 min';
+            return `${diffMin} min`;
+        }
+
+        /**
+         * Jämför planerad och förväntad tid.
+         * Returnerar ett objekt med properties text och klass, 
+         * t.ex. { text: "I tid", klass: "i-tid" }
+         */
+        function beraknaStatus(planerad, forvantad) {
+            if (!planerad || !forvantad) return { text: '–', klass: '' };
+
+            const plan = new Date(planerad);
+            const forv = new Date(forvantad);
+            const diffMin = Math.round((forv - plan) / 60000);
+
+            if (diffMin <= 0) {
+                return { text: 'I tid', klass: 'i-tid' };
+            } else {
+                return { text: `+${diffMin} min`, klass: 'forsening' };
+            }
+        }
+
+        /**
+         * Uppdaterar klockan som visas på sidan
+         */
+        function uppdateraKlocka() {
+            const nu = new Date();
+            const tid = nu.toLocaleTimeString('sv-SE');
+            document.getElementById('klocka').textContent = `Klockan ${tid}`;
+        }
+
+
+        // ============================================================
+        // HUVUDFUNKTION: Hämta och visa avgångar
+        // ============================================================
+
+        async function hamtaAvgangar() {
+            const statusEl = document.getElementById('status');
+            const tabellEl = document.getElementById('avgangar');
+
+            try {
+                // 1. Gör API-anropet med fetch och spara svaret i en 
+                // variabel svar. 
+ 
+
+                // Kontrollerar att svaret är OK
+                if (!svar.ok) {
+                    throw new Error(`HTTP-fel: ${svar.status}`);
+                }
+
+                // 2. Hämta JSON från svaret och spara i variabeln data
+        
+
+                // 3. Hämta listan med avgångar från json-objektet och 
+                // spara i variabeln avgangar
+                
+                
+
+
+                // Kontrollerar att det finns avgångar, 
+                if (!avgangar || avgangar.length === 0) {
+                    statusEl.textContent = 'Inga avgångar hittades just nu.';
+                    tabellEl.innerHTML = '';
+                    return;
+                }
+
+                // 4. Bygg HTML för varje avgång
+                let html = '';
+
+                for (const avg of avgangar) {
+                    // Plocka ut det vi behöver från API-svaret. 
+                    // dvs linje, destination och dispay (dvs tid)
+                    // och spara i variabler
+                    
+
+
+                    // Skapa en tabellrad med rätt info genom att bygga en HTML-sträng. 
+                    // Bygg på strängen i varje loop, tex genom html += `...`
+                    // Använd backticks (`) för att kunna bädda in variabler med ${}.
+               
+                    
+
+                    
+                }
+
+                // 5. Sätt in HTML:en i tabellen (tabellEl, och innerHTML)
+
+
+                // 6. Uppdatera statusmeddelandet (statusEl) med 
+                // tid variabeln så att texten blir"Senast uppdaterad: HH:MM:SS"
+                // Lägg till den bortkommenterade raden nedan.
+                // const tid = new Date().toLocaleTimeString('sv-SE');
+
+            } catch (fel) {
+                // Om något gick fel, visa felmeddelandet
+                console.error('Fel vid hämtning:', fel);
+                statusEl.textContent = `Kunde inte hämta avgångar: ${fel.message}`;
+            }
+        }
+
+
+        // ============================================================
+        // STARTA ALLT
+        // ============================================================
+
+        // Kör direkt när sidan laddas
+        // anropa funktionen som hämtar avgångar 
+        // anropa funktionen som uppdaterar klockan
+
+
+        // Uppdatera avgångar var 30:e sekund. 
+        // använd funktionen setInterval() som tar två 
+        // argument: funktionen som ska köras och intervallet i millisekunder
+
+
+        // Uppdatera klockan varje sekund (1000 ms)
+
+
+
+    </script>
+
+</body>
+</html>
